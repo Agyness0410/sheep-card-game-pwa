@@ -1,0 +1,726 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>羊群消消乐 Codex</title>
+  <meta name="description" content="一个基于多层卡牌遮挡和三消槽位机制的手机网页小游戏。">
+  <meta name="theme-color" content="#15803d">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="羊群消消乐">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --card-size: 64px;
+      --board-width: 430px;
+      --board-height: 500px;
+      --cream: #fff7dc;
+      --leaf: #166534;
+      --leaf-dark: #14532d;
+      --gold: #facc15;
+    }
+
+    * {
+      -webkit-tap-highlight-color: transparent;
+      box-sizing: border-box;
+    }
+
+    body {
+      overscroll-behavior: none;
+      touch-action: manipulation;
+    }
+
+    .soft-panel {
+      background: rgba(255, 247, 220, 0.95);
+      border: 1px solid rgba(255, 255, 255, 0.5);
+      box-shadow: 0 18px 40px rgba(20, 83, 45, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+      backdrop-filter: blur(10px);
+    }
+
+    .game-board-shell {
+      min-height: calc(var(--board-height) * var(--board-scale, 1));
+    }
+
+    .game-board {
+      width: var(--board-width);
+      height: var(--board-height);
+      transform: scale(var(--board-scale, 1));
+      transform-origin: top left;
+      background:
+        radial-gradient(circle at 18% 18%, rgba(255, 255, 255, 0.16) 0 2px, transparent 3px),
+        radial-gradient(circle at 78% 36%, rgba(255, 255, 255, 0.12) 0 2px, transparent 3px),
+        linear-gradient(140deg, rgba(22, 101, 52, 0.82), rgba(21, 128, 61, 0.76));
+    }
+
+    .tile {
+      position: absolute;
+      width: var(--card-size);
+      height: var(--card-size);
+      border-radius: 14px;
+      display: grid;
+      place-items: center;
+      font-size: 34px;
+      user-select: none;
+      cursor: pointer;
+      background:
+        linear-gradient(145deg, rgba(255, 252, 231, 1), rgba(255, 237, 166, 0.96));
+      border: 2px solid rgba(255, 255, 255, 0.78);
+      box-shadow:
+        0 11px 20px rgba(20, 83, 45, 0.28),
+        0 3px 0 rgba(180, 83, 9, 0.2),
+        inset 0 2px 0 rgba(255, 255, 255, 0.8);
+      transition: transform 150ms ease, filter 150ms ease, opacity 150ms ease, box-shadow 150ms ease;
+      will-change: transform, opacity;
+    }
+
+    .tile::before {
+      content: "";
+      position: absolute;
+      inset: 5px;
+      border-radius: 10px;
+      border: 1px solid rgba(180, 83, 9, 0.15);
+      pointer-events: none;
+    }
+
+    .tile.playable:hover {
+      transform: translateY(-3px) scale(1.04);
+      filter: saturate(1.12);
+      box-shadow:
+        0 16px 28px rgba(20, 83, 45, 0.34),
+        0 3px 0 rgba(180, 83, 9, 0.22),
+        inset 0 2px 0 rgba(255, 255, 255, 0.9);
+    }
+
+    .tile.playable:active {
+      transform: translateY(1px) scale(0.94);
+    }
+
+    .tile.covered {
+      pointer-events: none;
+      cursor: not-allowed;
+      filter: grayscale(0.22) saturate(0.82);
+    }
+
+    .tile-cover {
+      position: absolute;
+      inset: 0;
+      border-radius: 12px;
+      background: #000;
+      opacity: 0.4;
+      pointer-events: none;
+    }
+
+    .tile.moving-out {
+      animation: tile-pop-out 260ms ease forwards;
+    }
+
+    .slot {
+      width: 46px;
+      height: 54px;
+      border-radius: 12px;
+      display: grid;
+      place-items: center;
+      background: rgba(255, 255, 255, 0.48);
+      border: 1px dashed rgba(22, 101, 52, 0.35);
+      box-shadow: inset 0 2px 8px rgba(20, 83, 45, 0.1);
+    }
+
+    .slot-card {
+      width: 44px;
+      height: 48px;
+      border-radius: 12px;
+      display: grid;
+      place-items: center;
+      font-size: 27px;
+      background: linear-gradient(145deg, #fffbe8, #fde68a);
+      border: 1px solid rgba(255, 255, 255, 0.85);
+      box-shadow: 0 8px 16px rgba(20, 83, 45, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+      animation: slot-enter 220ms cubic-bezier(.2, .8, .2, 1);
+    }
+
+    .slot-card.clearing {
+      animation: clear-burst 380ms ease forwards;
+    }
+
+    .confetti-dot {
+      position: fixed;
+      width: 9px;
+      height: 9px;
+      border-radius: 999px;
+      pointer-events: none;
+      z-index: 80;
+      animation: confetti-fly 620ms ease-out forwards;
+    }
+
+    .modal-backdrop {
+      background: rgba(6, 78, 59, 0.62);
+      backdrop-filter: blur(8px);
+    }
+
+    @keyframes tile-pop-out {
+      0% { opacity: 1; transform: translateY(0) scale(1); }
+      100% { opacity: 0; transform: translateY(18px) scale(0.82); }
+    }
+
+    @keyframes slot-enter {
+      0% { opacity: 0; transform: translateY(-10px) scale(0.72); }
+      70% { opacity: 1; transform: translateY(0) scale(1.08); }
+      100% { transform: translateY(0) scale(1); }
+    }
+
+    @keyframes clear-burst {
+      0% { opacity: 1; transform: scale(1); filter: brightness(1); }
+      45% { opacity: 1; transform: scale(1.22) rotate(5deg); filter: brightness(1.18); }
+      100% { opacity: 0; transform: scale(0.35) rotate(-14deg); filter: brightness(1.32); }
+    }
+
+    @keyframes confetti-fly {
+      0% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+      100% { opacity: 0; transform: translate3d(var(--dx), var(--dy), 0) scale(0.1); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .tile,
+      .slot-card,
+      .confetti-dot {
+        animation-duration: 1ms !important;
+        transition-duration: 1ms !important;
+      }
+    }
+
+    @media (max-width: 390px) {
+      .slot {
+        width: 40px;
+        height: 50px;
+      }
+
+      .slot-card {
+        width: 38px;
+        height: 44px;
+        font-size: 24px;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-green-700 text-green-950">
+  <main class="mx-auto flex min-h-screen w-full max-w-[540px] flex-col px-3 pb-[calc(120px+env(safe-area-inset-bottom))] pt-4 sm:px-5">
+    <section class="soft-panel mb-3 rounded-2xl px-4 py-3">
+      <div class="flex items-center justify-between gap-3">
+        <div>
+          <h1 class="text-xl font-black tracking-normal text-green-900">羊群消消乐</h1>
+          <p id="levelLabel" class="text-sm font-semibold text-green-700">第一关 · 新手引导</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <div class="rounded-xl bg-green-800 px-3 py-2 text-center text-amber-100 shadow-lg">
+            <div class="text-[11px] font-bold uppercase tracking-wide text-amber-200">Score</div>
+            <div id="scoreLabel" class="text-xl font-black leading-none">100</div>
+          </div>
+          <button id="undoButton" type="button" class="rounded-xl bg-amber-300 px-3 py-2 text-sm font-black text-green-950 shadow-lg transition active:scale-95 disabled:cursor-not-allowed disabled:bg-stone-300 disabled:text-stone-500 disabled:shadow-none">
+            撤回 <span id="undoCount">1</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section class="soft-panel flex-1 rounded-2xl p-3">
+      <div class="mb-2 flex items-center justify-between px-1 text-xs font-bold text-green-800">
+        <span id="fieldCountLabel">场上剩余 18</span>
+        <span id="playableCountLabel">可点击 6</span>
+      </div>
+      <div id="boardShell" class="game-board-shell relative mx-auto w-full overflow-hidden rounded-2xl border border-white/40 shadow-inner">
+        <div id="gameBoard" class="game-board absolute left-0 top-0 overflow-hidden rounded-2xl"></div>
+      </div>
+    </section>
+  </main>
+
+  <section class="fixed inset-x-0 bottom-0 z-40 mx-auto max-w-[540px] px-3 pb-[calc(10px+env(safe-area-inset-bottom))] sm:px-5">
+    <div class="soft-panel rounded-2xl p-3">
+      <div class="mb-2 flex items-center justify-between px-1">
+        <span class="text-sm font-black text-green-900">消除槽位</span>
+        <span id="slotCountLabel" class="text-xs font-bold text-green-700">0 / 7</span>
+      </div>
+      <div id="slotBar" class="grid grid-cols-7 gap-1.5"></div>
+    </div>
+  </section>
+
+  <section id="resultModal" class="modal-backdrop fixed inset-0 z-50 hidden items-center justify-center px-5">
+    <div class="soft-panel w-full max-w-sm rounded-3xl p-6 text-center">
+      <div id="resultIcon" class="mb-2 text-5xl">🐑</div>
+      <h2 id="resultTitle" class="text-2xl font-black text-green-950">胜利</h2>
+      <p id="resultMessage" class="mt-2 text-sm font-semibold leading-6 text-green-800">得分 100</p>
+      <button id="restartButton" type="button" class="mt-5 w-full rounded-2xl bg-green-800 px-5 py-3 text-base font-black text-amber-100 shadow-xl transition active:scale-95">
+        再来一局
+      </button>
+    </div>
+  </section>
+
+  <script>
+    // ============================================================
+    // 【DATA LAYER】卡牌种类、关卡坐标与层级配置、关卡生成算法
+    // ============================================================
+    const CARD_SIZE = 64;
+    const BOARD_WIDTH = 430;
+    const BOARD_HEIGHT = 500;
+    const SLOT_LIMIT = 7;
+    const INITIAL_SCORE = 100;
+    const EMOJIS = ["🐑", "🥦", "🥕", "🌽", "🥛", "🌲", "🔔"];
+
+    const LEVEL_META = [
+      { name: "第一关", subtitle: "新手引导" },
+      { name: "第二关", subtitle: "高难度挑战" }
+    ];
+
+    function cloneCard(card) {
+      return {
+        id: card.id,
+        emoji: card.emoji,
+        x: card.x,
+        y: card.y,
+        layer: card.layer,
+        originalX: card.originalX ?? card.x,
+        originalY: card.originalY ?? card.y,
+        originalLayer: card.originalLayer ?? card.layer
+      };
+    }
+
+    function makeCard(id, emoji, x, y, layer) {
+      return { id, emoji, x, y, layer, originalX: x, originalY: y, originalLayer: layer };
+    }
+
+    function shuffle(items, random = Math.random) {
+      const copy = items.slice();
+      for (let i = copy.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+      }
+      return copy;
+    }
+
+    function createSeededRandom(seed) {
+      let value = seed >>> 0;
+      return function seededRandom() {
+        value = (value * 1664525 + 1013904223) >>> 0;
+        return value / 4294967296;
+      };
+    }
+
+    function createLevelOne() {
+      const cards = [];
+      const layerEmojis = [
+        ["🐑", "🐑", "🐑", "🥦", "🥦", "🥦"],
+        ["🥕", "🥕", "🥕", "🌽", "🌽", "🌽"],
+        ["🥛", "🥛", "🥛", "🌲", "🌲", "🌲"]
+      ];
+      const layerPositions = [
+        [[54, 70], [118, 70], [182, 70], [246, 70], [310, 70], [182, 134]],
+        [[86, 102], [150, 102], [214, 102], [278, 102], [150, 166], [214, 166]],
+        [[118, 134], [182, 134], [246, 134], [150, 198], [214, 198], [182, 262]]
+      ];
+
+      let id = 1;
+      layerEmojis.forEach((emojiGroup, layerIndex) => {
+        emojiGroup.forEach((emoji, itemIndex) => {
+          const [x, y] = layerPositions[layerIndex][itemIndex];
+          cards.push(makeCard(`L1-${id}`, emoji, x, y, layerIndex));
+          id += 1;
+        });
+      });
+      return cards;
+    }
+
+    function createLevelTwo() {
+      let seed = Date.now() % 1000000;
+      for (let attempt = 0; attempt < 120; attempt += 1) {
+        const random = createSeededRandom(seed + attempt * 97);
+        const cards = generateLevelTwoCandidate(random, attempt);
+        const playable = cards.filter(card => !isCardCovered(card, cards));
+        if (playable.length >= 1 && playable.length <= 5) {
+          return cards;
+        }
+      }
+      return generateLevelTwoCandidate(createSeededRandom(20260620), 0);
+    }
+
+    function generateLevelTwoCandidate(random, attempt) {
+      const emojiBag = [];
+      const counts = [9, 9, 9, 6, 6, 6, 9];
+      EMOJIS.forEach((emoji, index) => {
+        for (let i = 0; i < counts[index]; i += 1) {
+          emojiBag.push(emoji);
+        }
+      });
+      const shuffled = shuffle(emojiBag, random);
+      const cards = [];
+      let id = 1;
+      const jitter = () => Math.round((random() * 16) - 8);
+      const spreadOffsets = [
+        [-38, -34], [0, -38], [38, -34],
+        [-42, 0], [-10, 0], [26, 2], [44, 0],
+        [-32, 36], [4, 38], [38, 36]
+      ];
+      const layerTargets = [
+        { layer: 4, count: 5 },
+        { layer: 3, count: 8 },
+        { layer: 2, count: 9 },
+        { layer: 1, count: 11 },
+        { layer: 0, count: 21 }
+      ];
+      const layerPositions = new Map();
+
+      layerPositions.set(4, [
+        [82 + jitter(), 92 + jitter()],
+        [182 + jitter(), 88 + jitter()],
+        [282 + jitter(), 92 + jitter()],
+        [132 + jitter(), 178 + jitter()],
+        [232 + jitter(), 178 + jitter()]
+      ].map(([x, y]) => [
+        clamp(x, 8, BOARD_WIDTH - CARD_SIZE - 8),
+        clamp(y, 28, BOARD_HEIGHT - CARD_SIZE - 20)
+      ]));
+
+      for (let layer = 3; layer >= 0; layer -= 1) {
+        const anchors = layerPositions.get(layer + 1);
+        const nextPositions = [];
+        let offsetIndex = attempt % spreadOffsets.length;
+        while (nextPositions.length < layerTargets.find(item => item.layer === layer).count) {
+          const anchor = anchors[nextPositions.length % anchors.length];
+          const offset = spreadOffsets[offsetIndex % spreadOffsets.length];
+          offsetIndex += 1;
+          const x = clamp(anchor[0] + offset[0] + jitter(), 8, BOARD_WIDTH - CARD_SIZE - 8);
+          const y = clamp(anchor[1] + offset[1] + jitter(), 28, BOARD_HEIGHT - CARD_SIZE - 20);
+          nextPositions.push([x, y]);
+        }
+        layerPositions.set(layer, nextPositions);
+      }
+
+      layerTargets.slice().reverse().forEach(group => {
+        layerPositions.get(group.layer).forEach(([x, y]) => {
+          cards.push(makeCard(`L2-${id}`, shuffled[id - 1], x, y, group.layer));
+          id += 1;
+        });
+      });
+
+      if (cards.length !== 54 || attempt % 7 === 0) {
+        cards.sort((a, b) => (a.layer - b.layer) || a.y - b.y || a.x - b.x);
+      }
+      return cards;
+    }
+
+    function clamp(value, min, max) {
+      return Math.max(min, Math.min(max, value));
+    }
+
+    function rectanglesOverlap(a, b) {
+      const left = Math.max(a.x, b.x);
+      const right = Math.min(a.x + CARD_SIZE, b.x + CARD_SIZE);
+      const top = Math.max(a.y, b.y);
+      const bottom = Math.min(a.y + CARD_SIZE, b.y + CARD_SIZE);
+      return (right - left) * (bottom - top) > 0 && right > left && bottom > top;
+    }
+
+    function isCardCovered(card, cardPool) {
+      return cardPool.some(other => other.id !== card.id && other.layer > card.layer && rectanglesOverlap(other, card));
+    }
+
+    function getLevelCards(levelIndex) {
+      return levelIndex === 0 ? createLevelOne() : createLevelTwo();
+    }
+
+    // ============================================================
+    // 【STATE LAYER】积分、槽位数组、场上剩余卡牌、当前关卡、道具次数
+    // ============================================================
+    const state = {
+      score: INITIAL_SCORE,
+      currentLevelIndex: 0,
+      fieldCards: [],
+      slots: [],
+      undoLeft: 1,
+      lastMovedCard: null,
+      busy: false,
+      modalOpen: false,
+      result: null,
+      pendingClearIds: []
+    };
+
+    function startGame(levelIndex = 0, keepScore = false) {
+      state.currentLevelIndex = levelIndex;
+      state.score = keepScore ? state.score : INITIAL_SCORE;
+      state.fieldCards = getLevelCards(levelIndex).map(cloneCard);
+      state.slots = [];
+      state.undoLeft = 1;
+      state.lastMovedCard = null;
+      state.busy = false;
+      state.modalOpen = false;
+      state.result = null;
+      state.pendingClearIds = [];
+      render();
+    }
+
+    function getCoveredMap() {
+      const covered = new Map();
+      state.fieldCards.forEach(card => {
+        covered.set(card.id, isCardCovered(card, state.fieldCards));
+      });
+      return covered;
+    }
+
+    function getPlayableCards() {
+      const covered = getCoveredMap();
+      return state.fieldCards.filter(card => !covered.get(card.id));
+    }
+
+    function selectCard(cardId) {
+      if (state.busy || state.modalOpen) return;
+      const card = state.fieldCards.find(item => item.id === cardId);
+      if (!card || isCardCovered(card, state.fieldCards)) return;
+
+      state.score = Math.max(0, state.score - 1);
+      state.fieldCards = state.fieldCards.filter(item => item.id !== cardId);
+      state.slots.push(cloneCard(card));
+      state.lastMovedCard = cloneCard(card);
+      state.busy = true;
+      render({ movingCardId: cardId });
+
+      window.setTimeout(() => {
+        const clearEmoji = findClearableEmoji();
+        if (clearEmoji) {
+          clearSlotEmoji(clearEmoji);
+        } else {
+          state.busy = false;
+          resolveRoundState();
+          render();
+        }
+      }, 180);
+    }
+
+    function findClearableEmoji() {
+      const counts = new Map();
+      state.slots.forEach(card => counts.set(card.emoji, (counts.get(card.emoji) || 0) + 1));
+      for (const [emoji, count] of counts.entries()) {
+        if (count >= 3) return emoji;
+      }
+      return null;
+    }
+
+    function clearSlotEmoji(emoji) {
+      const removingIds = state.slots.filter(card => card.emoji === emoji).slice(0, 3).map(card => card.id);
+      state.pendingClearIds = removingIds;
+      render();
+      burstSlotConfetti(emoji);
+
+      window.setTimeout(() => {
+        state.slots = state.slots.filter(card => !removingIds.includes(card.id));
+        if (state.lastMovedCard && removingIds.includes(state.lastMovedCard.id)) {
+          state.lastMovedCard = null;
+        }
+        state.pendingClearIds = [];
+        state.busy = false;
+        resolveRoundState();
+        render();
+      }, 390);
+    }
+
+    function undoLastMove() {
+      if (state.busy || state.modalOpen || state.undoLeft <= 0 || !state.lastMovedCard) return;
+      const lastId = state.lastMovedCard.id;
+      const slotIndex = state.slots.findIndex(card => card.id === lastId);
+      if (slotIndex === -1) return;
+
+      const restored = cloneCard(state.lastMovedCard);
+      restored.x = restored.originalX;
+      restored.y = restored.originalY;
+      restored.layer = restored.originalLayer;
+      state.slots.splice(slotIndex, 1);
+      state.fieldCards.push(restored);
+      state.undoLeft = 0;
+      state.lastMovedCard = null;
+      render();
+    }
+
+    function resolveRoundState() {
+      if (state.fieldCards.length === 0 && state.slots.length === 0) {
+        if (state.currentLevelIndex === 0) {
+          window.setTimeout(() => startGame(1, true), 620);
+          return;
+        }
+        openResult("win");
+        return;
+      }
+
+      if (state.slots.length >= SLOT_LIMIT && !findClearableEmoji()) {
+        openResult("lose");
+      }
+    }
+
+    function openResult(type) {
+      state.modalOpen = true;
+      state.result = type;
+    }
+
+    // ============================================================
+    // 【VIEW LAYER】纯 DOM 渲染函数，根据 STATE 渲染亮/暗/不可点击状态与分数
+    // ============================================================
+    const elements = {
+      levelLabel: document.getElementById("levelLabel"),
+      scoreLabel: document.getElementById("scoreLabel"),
+      undoButton: document.getElementById("undoButton"),
+      undoCount: document.getElementById("undoCount"),
+      fieldCountLabel: document.getElementById("fieldCountLabel"),
+      playableCountLabel: document.getElementById("playableCountLabel"),
+      boardShell: document.getElementById("boardShell"),
+      gameBoard: document.getElementById("gameBoard"),
+      slotBar: document.getElementById("slotBar"),
+      slotCountLabel: document.getElementById("slotCountLabel"),
+      resultModal: document.getElementById("resultModal"),
+      resultIcon: document.getElementById("resultIcon"),
+      resultTitle: document.getElementById("resultTitle"),
+      resultMessage: document.getElementById("resultMessage"),
+      restartButton: document.getElementById("restartButton")
+    };
+
+    function render(options = {}) {
+      const coveredMap = getCoveredMap();
+      const playableCount = Array.from(coveredMap.values()).filter(value => !value).length;
+      const levelMeta = LEVEL_META[state.currentLevelIndex];
+
+      elements.levelLabel.textContent = `${levelMeta.name} · ${levelMeta.subtitle}`;
+      elements.scoreLabel.textContent = state.score;
+      elements.undoCount.textContent = state.undoLeft;
+      elements.fieldCountLabel.textContent = `场上剩余 ${state.fieldCards.length}`;
+      elements.playableCountLabel.textContent = `可点击 ${playableCount}`;
+      elements.slotCountLabel.textContent = `${state.slots.length} / ${SLOT_LIMIT}`;
+      elements.undoButton.disabled = state.undoLeft <= 0 || !state.lastMovedCard || state.busy || state.modalOpen;
+
+      renderBoard(coveredMap, options);
+      renderSlots();
+      renderModal();
+    }
+
+    function renderBoard(coveredMap, options = {}) {
+      const cards = state.fieldCards.slice().sort((a, b) => (a.layer - b.layer) || a.y - b.y || a.x - b.x);
+      elements.gameBoard.innerHTML = cards.map(card => {
+        const covered = coveredMap.get(card.id);
+        const moving = options.movingCardId === card.id;
+        const classes = ["tile", covered ? "covered" : "playable", moving ? "moving-out" : ""].filter(Boolean).join(" ");
+        const ariaLabel = covered ? `${card.emoji} 被遮挡` : `${card.emoji} 可点击`;
+        return `
+          <button
+            type="button"
+            class="${classes}"
+            data-card-id="${card.id}"
+            aria-label="${ariaLabel}"
+            style="left:${card.x}px; top:${card.y}px; z-index:${10 + card.layer};"
+            ${covered ? "disabled" : ""}
+          >
+            <span aria-hidden="true">${card.emoji}</span>
+            ${covered ? '<span class="tile-cover opacity-40 bg-black"></span>' : ""}
+          </button>
+        `;
+      }).join("");
+    }
+
+    function renderSlots() {
+      const slotHtml = [];
+      for (let index = 0; index < SLOT_LIMIT; index += 1) {
+        const card = state.slots[index];
+        const clearing = card && state.pendingClearIds.includes(card.id);
+        slotHtml.push(`
+          <div class="slot" data-slot-index="${index}">
+            ${card ? `<div class="slot-card ${clearing ? "clearing" : ""}" data-slot-card-id="${card.id}">${card.emoji}</div>` : ""}
+          </div>
+        `);
+      }
+      elements.slotBar.innerHTML = slotHtml.join("");
+    }
+
+    function renderModal() {
+      if (!state.modalOpen || !state.result) {
+        elements.resultModal.classList.add("hidden");
+        elements.resultModal.classList.remove("flex");
+        return;
+      }
+
+      const isWin = state.result === "win";
+      elements.resultIcon.textContent = isWin ? "🔔" : "🌲";
+      elements.resultTitle.textContent = isWin ? "通关成功" : "槽位已满";
+      elements.resultMessage.textContent = isWin
+        ? `所有卡牌已清空，最终得分 ${state.score}`
+        : `本局得分 ${state.score}，再试一次会更稳`;
+      elements.resultModal.classList.remove("hidden");
+      elements.resultModal.classList.add("flex");
+    }
+
+    function burstSlotConfetti(emoji) {
+      const colors = ["#facc15", "#fde68a", "#86efac", "#fb923c", "#bfdbfe"];
+      const rect = elements.slotBar.getBoundingClientRect();
+      for (let i = 0; i < 12; i += 1) {
+        const dot = document.createElement("span");
+        dot.className = "confetti-dot";
+        dot.textContent = i % 4 === 0 ? emoji : "";
+        dot.style.left = `${rect.left + rect.width / 2}px`;
+        dot.style.top = `${rect.top + rect.height / 2}px`;
+        dot.style.background = dot.textContent ? "transparent" : colors[i % colors.length];
+        dot.style.setProperty("--dx", `${Math.round((Math.random() - 0.5) * 180)}px`);
+        dot.style.setProperty("--dy", `${Math.round(-45 - Math.random() * 90)}px`);
+        document.body.appendChild(dot);
+        window.setTimeout(() => dot.remove(), 700);
+      }
+    }
+
+    function resizeBoard() {
+      const availableWidth = Math.max(280, elements.boardShell.clientWidth);
+      const scale = Math.min(1, availableWidth / BOARD_WIDTH);
+      elements.boardShell.style.setProperty("--board-scale", scale.toFixed(4));
+      elements.boardShell.style.height = `${BOARD_HEIGHT * scale}px`;
+    }
+
+    function handleBoardInput(event) {
+      const cardButton = event.target.closest("[data-card-id]");
+      if (!cardButton || cardButton.disabled) return;
+      event.preventDefault();
+      selectCard(cardButton.dataset.cardId);
+    }
+
+    elements.gameBoard.addEventListener("click", handleBoardInput);
+    elements.gameBoard.addEventListener("touchend", handleBoardInput, { passive: false });
+    elements.undoButton.addEventListener("click", undoLastMove);
+    elements.undoButton.addEventListener("touchend", event => {
+      event.preventDefault();
+      undoLastMove();
+    }, { passive: false });
+    elements.restartButton.addEventListener("click", () => startGame(0, false));
+    elements.restartButton.addEventListener("touchend", event => {
+      event.preventDefault();
+      startGame(0, false);
+    }, { passive: false });
+    window.addEventListener("resize", resizeBoard);
+
+    window.__codexGameDebug = {
+      state,
+      startGame,
+      selectCard,
+      undoLastMove,
+      findClearableEmoji,
+      isCardCovered,
+      getPlayableCards,
+      rectanglesOverlap,
+      clearSlotEmoji,
+      resolveRoundState
+    };
+
+    resizeBoard();
+    startGame(0, false);
+
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./service-worker.js").catch(() => {
+          // PWA 注册失败不影响游戏本体运行。
+        });
+      });
+    }
+  </script>
+</body>
+</html>
